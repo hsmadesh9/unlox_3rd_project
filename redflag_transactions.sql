@@ -201446,3 +201446,427 @@ INSERT INTO transactions VALUES
 SELECT COUNT(*) AS total_transactions FROM transactions;
 SELECT COUNT(DISTINCT user_id) AS unique_users FROM transactions;
 SELECT MIN(txn_time) AS earliest, MAX(txn_time) AS latest FROM transactions;
+USE redflag;
+
+SELECT COUNT(*)
+FROM transactions;
+SELECT * 
+FROM transactions
+LIMIT 10;
+USE redflag;
+
+SELECT COUNT(*) AS total_transactions
+FROM transactions;
+SELECT *
+FROM transactions
+LIMIT 10;
+SELECT *
+FROM transactions
+WHERE amount > 50000
+ORDER BY amount DESC;
+SELECT
+    user_id,
+    COUNT(*) AS failed_attempts
+FROM transactions
+WHERE status = 'FAILED'
+GROUP BY user_id
+HAVING COUNT(*) >= 3
+ORDER BY failed_attempts DESC;
+SELECT
+    user_id,
+    DATE(txn_time) AS transaction_date,
+    HOUR(txn_time) AS transaction_hour,
+    COUNT(*) AS total_transactions
+FROM transactions
+GROUP BY
+    user_id,
+    DATE(txn_time),
+    HOUR(txn_time)
+HAVING COUNT(*) >= 5
+ORDER BY total_transactions DESC;
+SELECT
+    user_id,
+    merchant_id,
+    amount,
+    DATE(txn_time) AS transaction_date,
+    COUNT(*) AS duplicate_count
+FROM transactions
+GROUP BY
+    user_id,
+    merchant_id,
+    amount,
+    DATE(txn_time)
+HAVING COUNT(*) >= 2
+ORDER BY duplicate_count DESC;
+SELECT
+    txn_id,
+    user_id,
+    amount,
+    txn_time,
+    city
+FROM transactions
+WHERE HOUR(txn_time) BETWEEN 0 AND 5
+ORDER BY txn_time;
+SELECT
+    user_id,
+    COUNT(DISTINCT city) AS different_cities
+FROM transactions
+GROUP BY user_id
+HAVING COUNT(DISTINCT city) >= 4
+ORDER BY different_cities DESC;
+SELECT
+    user_id,
+    COUNT(DISTINCT payment_mode) AS payment_modes_used
+FROM transactions
+GROUP BY user_id
+HAVING COUNT(DISTINCT payment_mode) >= 3
+ORDER BY payment_modes_used DESC;
+SELECT
+    txn_id,
+    user_id,
+    amount,
+    txn_time
+FROM transactions t
+WHERE amount > (
+    SELECT AVG(amount) * 3
+    FROM transactions
+    WHERE user_id = t.user_id
+)
+ORDER BY amount DESC;
+SELECT
+    merchant_id,
+    COUNT(*) AS total_transactions
+FROM transactions
+GROUP BY merchant_id
+HAVING COUNT(*) > 500
+SELECT
+    merchant_id,
+    COUNT(*) AS total_transactions
+FROM transactions
+GROUP BY merchant_id
+HAVING COUNT(*) > 100
+ORDER BY total_transactions DESC;
+ORDER BY total_transactions DESC;
+SELECT DISTINCT txn_type
+FROM transactions;
+SELECT
+    user_id,
+    COUNT(*) AS total_refunds,
+    SUM(amount) AS refund_amount
+FROM transactions
+WHERE txn_type = 'REFUND'
+GROUP BY user_id
+HAVING COUNT(*) >= 2
+ORDER BY total_refunds DESC;
+SELECT
+    user_id,
+    COUNT(*) AS total_transactions,
+    SUM(CASE
+        WHEN status = 'FAILED' THEN 1
+        ELSE 0
+    END) AS failed_transactions,
+    SUM(CASE
+        WHEN status = 'SUCCESS' THEN 1
+        ELSE 0
+    END) AS successful_transactions
+FROM transactions
+GROUP BY user_id
+HAVING COUNT(*) >= 10
+ORDER BY failed_transactions DESC;
+SELECT
+    txn_id,
+    user_id,
+    amount,
+    txn_time,
+    RANK() OVER (
+        PARTITION BY user_id
+        ORDER BY amount DESC
+    ) AS amount_rank
+FROM transactions;
+
+USE redflag;
+
+-- PATTERN 1: VELOCITY FRAUD
+-- Find users making 30 or more transactions in one day.
+
+SELECT
+    user_id,
+    DATE(txn_time) AS attack_date,
+    COUNT(*) AS daily_txn_count
+FROM transactions
+GROUP BY
+    user_id,
+    DATE(txn_time)
+HAVING COUNT(*) >= 30
+ORDER BY daily_txn_count
+ DESC;-- Findings: 50 suspicious user-days detected.
+-- Highest activity: User 14556 made 60 transactions
+-- on 2024-05-28.
+
+-- PATTERN 2: ROUND-AMOUNT CLUSTERING
+-- Find users with 15 or more transactions
+-- using exact round amounts.
+
+SELECT
+    user_id,
+    COUNT(*) AS round_txn_count,
+    SUM(amount) AS total_round_amount
+FROM transactions
+WHERE amount IN (100, 200, 500, 1000, 2000, 5000, 10000)
+GROUP BY user_id
+HAVING COUNT(*) >= 15
+ORDER BY round_txn_count DESC;
+
+-- PATTERN 3: CARD TESTING
+-- Find users making 10 or more small transactions.
+
+SELECT
+    user_id,
+    COUNT(*) AS small_txn_count,
+    SUM(amount) AS total_amount
+FROM transactions
+WHERE amount <= 100
+GROUP BY user_id
+HAVING COUNT(*) >= 10
+ORDER BY small_txn_count DESC;
+
+-- PATTERN 4: FAILED-THEN-SUCCEEDED
+-- Find users with 20 or more failed transactions.
+
+SELECT
+    user_id,
+    COUNT(*) AS failed_txn_count
+FROM transactions
+WHERE status = 'FAILED'
+GROUP BY user_id
+HAVING COUNT(*) >= 20
+ORDER BY failed_txn_count DESC;
+-- PATTERN 5: ODD-HOUR CONCENTRATION
+
+SELECT
+    user_id,
+    COUNT(*) AS total_txn,
+    SUM(
+        CASE
+            WHEN HOUR(txn_time) BETWEEN 2 AND 4 THEN 1
+            ELSE 0
+        END
+    ) AS odd_hour_txn
+FROM transactions
+GROUP BY user_id
+HAVING COUNT(*) >= 30
+   AND
+   SUM(
+       CASE
+           WHEN HOUR(txn_time) BETWEEN 2 AND 4 THEN 1
+           ELSE 0
+       END
+   ) / COUNT(*) >= 0.80
+ORDER BY odd_hour_txn DESC;
+-- PATTERN 6: MULE ACCOUNTS
+-- Find users with 8 or more CREDIT transactions.
+
+SELECT
+    user_id,
+    COUNT(*) AS credit_txn_count
+FROM transactions
+WHERE txn_type = 'CREDIT'
+GROUP BY user_id
+HAVING COUNT(*) >= 8
+ORDER BY credit_txn_count DESC;
+
+-- PATTERN 7: REFUND ABUSE
+
+SELECT
+    user_id,
+    COUNT(*) AS total_txn,
+    SUM(
+        CASE
+            WHEN txn_type = 'REFUND' THEN 1
+            ELSE 0
+        END
+    ) AS refund_count
+FROM transactions
+GROUP BY user_id
+HAVING COUNT(*) >= 20
+   AND
+   SUM(
+       CASE
+           WHEN txn_type = 'REFUND' THEN 1
+           ELSE 0
+       END
+   ) / COUNT(*) > 0.40
+ORDER BY refund_count DESC;
+
+-- PATTERN 8: MERCHANT COLLUSION
+
+WITH user_merchant AS (
+    SELECT
+        merchant_id,
+        user_id,
+        SUM(amount) AS user_amount
+    FROM transactions
+    GROUP BY merchant_id, user_id
+),
+
+ranked_users AS (
+    SELECT
+        merchant_id,
+        user_id,
+        user_amount,
+        ROW_NUMBER() OVER (
+            PARTITION BY merchant_id
+            ORDER BY user_amount DESC
+        ) AS user_rank
+    FROM user_merchant
+),
+
+top_five AS (
+    SELECT
+        merchant_id,
+        SUM(user_amount) AS top_five_amount
+    FROM ranked_users
+    WHERE user_rank <= 5
+    GROUP BY merchant_id
+),
+
+merchant_total AS (
+    SELECT
+        merchant_id,
+        SUM(amount) AS total_amount
+    FROM transactions
+    GROUP BY merchant_id
+)
+
+SELECT
+    t.merchant_id,
+    t.top_five_amount,
+    m.total_amount,
+    ROUND(
+        (t.top_five_amount / m.total_amount) * 100,
+        2
+    ) AS top_five_percentage
+FROM top_five t
+JOIN merchant_total m
+    ON t.merchant_id = m.merchant_id
+WHERE (t.top_five_amount / m.total_amount) > 0.60
+ORDER BY top_five_percentage DESC;
+-- PATTERN 9: JUST-UNDER-THRESHOLD
+
+SELECT
+    user_id,
+    COUNT(*) AS txn_count,
+    SUM(amount) AS total_amount
+FROM transactions
+WHERE amount = 9999.00
+GROUP BY user_id
+HAVING COUNT(*) >= 10
+ORDER BY txn_count DESC;
+-- PATTERN 11: VELOCITY SPIKE
+-- Find users whose peak monthly transactions are 5 times
+-- or more than their average monthly transactions.
+
+WITH monthly_transactions AS (
+    SELECT
+        user_id,
+        YEAR(txn_time) AS txn_year,
+        MONTH(txn_time) AS txn_month,
+        COUNT(*) AS monthly_count
+    FROM transactions
+    GROUP BY
+        user_id,
+        YEAR(txn_time),
+        MONTH(txn_time)
+),
+
+user_statistics AS (
+    SELECT
+        user_id,
+        AVG(monthly_count) AS average_monthly_txn,
+        MAX(monthly_count) AS peak_monthly_txn
+    FROM monthly_transactions
+    GROUP BY user_id
+)
+
+USE redflag;
+
+WITH monthly_transactions AS (
+    SELECT
+        user_id,
+        YEAR(txn_time) AS txn_year,
+        MONTH(txn_time) AS txn_month,
+        COUNT(*) AS monthly_count
+    FROM transactions
+    GROUP BY
+        user_id,
+        YEAR(txn_time),
+        MONTH(txn_time)
+),
+
+user_statistics AS (
+    SELECT
+        user_id,
+        AVG(monthly_count) AS average_monthly_txn,
+        MAX(monthly_count) AS peak_monthly_txn
+    FROM monthly_transactions
+    GROUP BY user_id
+)
+
+SELECT
+    user_id,
+    ROUND(average_monthly_txn, 2) AS avg_monthly_txn,
+    peak_monthly_txn,
+    ROUND(peak_monthly_txn / average_monthly_txn, 2) AS spike_ratio
+FROM user_statistics
+WHERE peak_monthly_txn >= 20
+  AND peak_monthly_txn / average_monthly_txn >= 5
+ORDER BY spike_ratio DESC;
+USE redflag;
+
+-- PATTERN 12: GEOGRAPHIC IMPOSSIBILITY
+-- Find users making transactions in different cities
+-- within 60 minutes.
+
+WITH transaction_locations AS (
+    SELECT
+        user_id,
+        txn_id,
+        city,
+        txn_time,
+
+        LAG(city) OVER (
+            PARTITION BY user_id
+            ORDER BY txn_time
+        ) AS previous_city,
+
+        LAG(txn_time) OVER (
+            PARTITION BY user_id
+            ORDER BY txn_time
+        ) AS previous_time
+
+    FROM transactions
+)
+
+SELECT
+    user_id,
+    previous_city,
+    city AS current_city,
+    previous_time,
+    txn_time AS current_time,
+    TIMESTAMPDIFF(
+        MINUTE,
+        previous_time,
+        txn_time
+    ) AS time_difference_minutes
+
+FROM transaction_locations
+
+WHERE previous_city <> city
+  AND previous_time IS NOT NULL
+  AND TIMESTAMPDIFF(
+      MINUTE,
+      previous_time,
+      txn_time
+  ) <= 60
+
+ORDER BY user_id, current_time;
